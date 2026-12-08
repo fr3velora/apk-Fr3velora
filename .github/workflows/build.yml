@@ -28,6 +28,18 @@ jobs:
             echo "ZIP: $ZIP"
             unzip -o "$ZIP" -d .
             rm "$ZIP"
+
+            # Fix struktur: pindah app/main/ ke app/src/main/ jika src belum ada
+            if find . -path '*/app/main' -not -path '*/app/src/main' | grep -q .; then
+              echo "=== Fixing app/main -> app/src/main ==="
+              find . -path '*/app/main' -not -path './.git/*' -not -path '*/app/src/main' | while read d; do
+                APP_DIR=$(dirname "$d")
+                mkdir -p "$APP_DIR/src"
+                mv "$d" "$APP_DIR/src/main"
+                echo "Moved: $d -> $APP_DIR/src/main"
+              done
+            fi
+
             echo "=== Hasil extract ==="
             find . -not -path './.git/*' | sort
 
