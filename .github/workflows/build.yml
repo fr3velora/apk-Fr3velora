@@ -27,20 +27,47 @@ jobs:
       - name: Extract ZIP and prepare project
         run: |
           ZIP_FILE=$(find . -name "*.zip" -not -path './.git/*' | head -1)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: Tidak ada file ZIP ditemukan!"
+            exit 1
+          fi
           echo "ZIP ditemukan: $ZIP_FILE"
+
           mkdir -p project
           unzip -q "$ZIP_FILE" -d project
-          echo "=== Isi project ==="
+
+          echo "=== Isi lengkap project ==="
           find project -not -path '*/\.git/*' | sort
-          GRADLEW=$(find project -name "gradlew" | head -1)
-          if [ -n "$GRADLEW" ]; then
-            PROJ_DIR=$(dirname $GRADLEW)
-          else
-            # Cari folder yang ada build.gradle
-            PROJ_DIR=$(dirname $(find project -name "build.gradle" -not -path "*/app/*" | head -1))
+
+          # Cari AndroidManifest.xml dulu — ini yang paling penting
+          MANIFEST=$(find project -name "AndroidManifest.xml" | head -1)
+          echo "Manifest ditemukan: $MANIFEST"
+
+          if [ -z "$MANIFEST" ]; then
+            echo "ERROR: AndroidManifest.xml tidak ada di dalam ZIP!"
+            exit 1
           fi
+
+          # Derive PROJ_DIR dari lokasi settings.gradle / build.gradle root
+          # Bukan dari gradlew — gradlew bisa hilang atau di subfolder aneh
+          SETTINGS=$(find project -name "settings.gradle" -o -name "settings.gradle.kts" | head -1)
+          if [ -n "$SETTINGS" ]; then
+            PROJ_DIR=$(dirname "$SETTINGS")
+          else
+            ROOT_GRADLE=$(find project -name "build.gradle" -o -name "build.gradle.kts" | \
+              grep -v "/app/" | grep -v "/buildSrc/" | head -1)
+            PROJ_DIR=$(dirname "$ROOT_GRADLE")
+          fi
+
           echo "PROJ_DIR=$PROJ_DIR" >> $GITHUB_ENV
           echo "Project dir: $PROJ_DIR"
+
+          # Pastikan ada app/src/main/AndroidManifest.xml relatif ke PROJ_DIR
+          if [ ! -f "$PROJ_DIR/app/src/main/AndroidManifest.xml" ]; then
+            echo "WARNING: Manifest tidak ada di $PROJ_DIR/app/src/main/"
+            echo "Lokasi manifest yang ditemukan:"
+            find project -name "AndroidManifest.xml"
+          fi
 
       - name: Cache Gradle
         uses: actions/cache@v4
@@ -56,24 +83,29 @@ jobs:
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
         run: |
-          cd $PROJ_DIR
-          # Gunakan gradle langsung (dari setup-gradle), bypass gradlew wrapper
-          gradle assembleRelease --no-daemon
+          cd "$PROJ_DIR"
+          echo "=== Struktur di PROJ_DIR ==="
+          ls -la
+          gradle assembleRelease --no-daemon --stacktrace
 
       - name: Sign APK
         run: |
           APK_PATH=$(find . \( -name "app-release-unsigned.apk" -o -name "app-release.apk" \) | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "ERROR: APK tidak ditemukan setelah build!"
+            exit 1
+          fi
           echo "APK: $APK_PATH"
 
           BT=$(find /usr/local/lib/android/sdk/build-tools -name apksigner | sort -V | tail -1)
-          DIR=$(dirname $BT)
+          DIR=$(dirname "$BT")
 
           keytool -genkeypair -v -keystore my.keystore -alias k -keyalg RSA \
             -keysize 2048 -validity 10000 -storepass android -keypass android \
             -dname "CN=Fr3v,O=Store,C=ID"
 
-          $DIR/zipalign -v 4 "$APK_PATH" aligned.apk
-          $DIR/apksigner sign --ks my.keystore --ks-pass pass:android \
+          "$DIR/zipalign" -v 4 "$APK_PATH" aligned.apk
+          "$DIR/apksigner" sign --ks my.keystore --ks-pass pass:android \
             --key-pass pass:android --out fr3velora.apk aligned.apk
 
       - name: Upload APK
