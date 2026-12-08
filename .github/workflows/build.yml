@@ -19,11 +19,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          cmdline-tools-version: 11076708
-
       - name: Ekstrak ZIP Project
         run: |
           mkdir -p build_dir
@@ -42,6 +37,7 @@ jobs:
             cd */
           fi
           chmod +x gradlew
+          # Gradlew akan otomatis download Android SDK yang sesuai
           ./gradlew assembleRelease
 
       - name: Sign APK
@@ -58,6 +54,9 @@ jobs:
           fi
           
           BT=$(ls $ANDROID_HOME/build-tools/*/apksigner | head -1)
+          if [ -z "$BT" ]; then
+             BT=$(find /usr/local/lib/android/sdk/build-tools -name apksigner | head -1)
+          fi
           DIR=$(dirname $BT)
           
           keytool -genkeypair -v -keystore my.keystore -alias k -keyalg RSA \
