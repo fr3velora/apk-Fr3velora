@@ -19,6 +19,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.3'
+
       - name: Extract ZIP and prepare project
         run: |
           ZIP_FILE=$(find . -name "*.zip" -not -path './.git/*' | head -1)
@@ -28,10 +33,14 @@ jobs:
           echo "=== Isi project ==="
           find project -not -path '*/\.git/*' | sort
           GRADLEW=$(find project -name "gradlew" | head -1)
-          echo "gradlew: $GRADLEW"
-          PROJ_DIR=$(dirname $GRADLEW)
+          if [ -n "$GRADLEW" ]; then
+            PROJ_DIR=$(dirname $GRADLEW)
+          else
+            # Cari folder yang ada build.gradle
+            PROJ_DIR=$(dirname $(find project -name "build.gradle" -not -path "*/app/*" | head -1))
+          fi
           echo "PROJ_DIR=$PROJ_DIR" >> $GITHUB_ENV
-          chmod +x $GRADLEW
+          echo "Project dir: $PROJ_DIR"
 
       - name: Cache Gradle
         uses: actions/cache@v4
@@ -48,7 +57,8 @@ jobs:
           ANDROID_HOME: /usr/local/lib/android/sdk
         run: |
           cd $PROJ_DIR
-          ./gradlew assembleRelease --no-daemon
+          # Gunakan gradle langsung (dari setup-gradle), bypass gradlew wrapper
+          gradle assembleRelease --no-daemon
 
       - name: Sign APK
         run: |
