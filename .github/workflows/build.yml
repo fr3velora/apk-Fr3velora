@@ -1,0 +1,72 @@
+name: Extract and Build APK
+on: 
+  push:
+    paths:
+      - '*.zip' # Hanya jalan kalau lu upload file .zip
+  workflow_dispatch: # Biar bisa dijalanin manual
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Ekstrak ZIP Project
+        run: |
+          mkdir -p build_dir
+          # Cari file .zip pertama di root repo
+          ZIP_FILE=$(ls *.zip | head -n 1)
+          echo "Mengekstrak: $ZIP_FILE"
+          unzip -q "$ZIP_FILE" -d build_dir
+          
+      - name: Build APK
+        run: |
+          cd build_dir
+          # Cek kalau di dalem zip ada folder lagi (misal project.zip isinya folder 'myapp/')
+          if [ ! -f "gradlew" ]; then
+            # Kalau gak ada gradlew di root, masuk ke folder pertama
+            cd */
+          fi
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+      - name: Sign APK
+        run: |
+          cd build_dir
+          if [ ! -f "gradlew" ]; then
+            cd */
+          fi
+          
+          # Cari file APK unsigned
+          APK_PATH=$(find . -name "app-release-unsigned.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "APK Release gak ketemu!"
+            exit 1
+          fi
+          
+          BT=$(ls $ANDROID_HOME/build-tools/*/apksigner | head -1)
+          DIR=$(dirname $BT)
+          
+          keytool -genkeypair -v -keystore my.keystore -alias k -keyalg RSA \
+            -keysize 2048 -validity 10000 -storepass android -keypass android \
+            -dname "CN=Fr3v,O=Store,C=ID"
+            
+          $DIR/zipalign -v 4 "$APK_PATH" aligned.apk
+          $DIR/apksigner sign --ks my.keystore --ks-pass pass:android \
+            --key-pass pass:android --out fr3velora.apk aligned.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: fr3velora-apk
+          path: fr3velora.apk
