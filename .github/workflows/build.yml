@@ -17,92 +17,120 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract ZIP (Safe Mode)
-        id: extract
+      - name: Check ZIP
+        id: check_zip
         run: |
           ZIP=$(find . -name "*.zip" -not -path './.git/*' | head -1)
-          if [ -z "$ZIP" ]; then
-            echo "pushed=false" >> $GITHUB_OUTPUT
+          if [ -n "$ZIP" ]; then
+            echo "has_zip=true" >> $GITHUB_OUTPUT
+            echo "zip_path=$ZIP" >> $GITHUB_OUTPUT
           else
-            echo "ZIP ditemukan: $ZIP"
-            cp "$ZIP" /tmp/project.zip
-
-            # HANYA hapus file ZIP lama dan folder app lama
-            find . -name "*.zip" -not -path './.git/*' -delete
-            if [ -d "app" ]; then rm -rf app; fi
-
-            # Ekstrak ZIP (file gradlew, settings.gradle, dll yang sudah ada di repo akan tetap aman)
-            unzip -o /tmp/project.zip -d .
-            rm /tmp/project.zip
-
-            # Push ulang ke repo
-            git config user.name "github-actions"
-            git config user.email "github-actions@github.com"
-            git add -A
-            git diff --staged --quiet \
-              && echo "pushed=false" >> $GITHUB_OUTPUT \
-              || (git commit -m "Auto extract ZIP project" && git push && echo "pushed=true" >> $GITHUB_OUTPUT)
+            echo "has_zip=false" >> $GITHUB_OUTPUT
           fi
 
-      # Kalau baru aja nge-push hasil ekstrak, stop di sini.
-      - name: Stop if just extracted
-        if: steps.extract.outputs.pushed == 'true'
-        run: echo "ZIP diekstrak dan di-push. Run baru akan otomatis jalan." && exit 0
+      - name: Extract and Push ZIP
+        if: steps.check_zip.outputs.has_zip == 'true'
+        id: extract
+        run: |
+          ZIP="${{ steps.check_zip.outputs.zip_path }}"
+          echo "ZIP ditemukan: $ZIP"
+          cp "$ZIP" /tmp/project.zip
 
+          find . -name "*.zip" -not -path './.git/*' -delete
+          [ -d "app" ] && rm -rf app
+
+          unzip -o /tmp/project.zip -d .
+          rm /tmp/project.zip
+
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git add -A
+
+          if git diff --staged --quiet; then
+            echo "Tidak ada perubahan setelah ekstrak."
+          else
+            git commit -m "Auto extract ZIP project"
+            git push
+            echo "ZIP di-push, run baru akan jalan otomatis."
+          fi
+
+      # Job selesai di sini kalau ada ZIP — run baru otomatis trigger
       - name: Setup Java
-        if: steps.extract.outputs.pushed != 'true'
+        if: steps.check_zip.outputs.has_zip == 'false'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Setup Gradle
-        if: steps.extract.outputs.pushed != 'true'
+        if: steps.check_zip.outputs.has_zip == 'false'
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.3'
 
       - name: Find Project Directory
-        if: steps.extract.outputs.pushed != 'true'
+        if: steps.check_zip.outputs.has_zip == 'false'
+        id: find_proj
         run: |
-          SETTINGS=$(find . \( -name "settings.gradle" -o -name "settings.gradle.kts" \) -not -path './.git/*' | head -1)
+          SETTINGS=$(find . \( -name "settings.gradle" -o -name "settings.gradle.kts" \) \
+            -not -path './.git/*' | head -1)
           if [ -n "$SETTINGS" ]; then
             PROJ_DIR=$(dirname "$SETTINGS")
           else
             PROJ_DIR="."
           fi
-          echo "PROJ_DIR=$PROJ_DIR" >> $GITHUB_ENV
+          echo "proj_dir=$PROJ_DIR" >> $GITHUB_OUTPUT
           echo "Project ditemukan di: $PROJ_DIR"
 
       - name: Build Release APK
-        if: steps.extract.outputs.pushed != 'true'
+        if: steps.check_zip.outputs.has_zip == 'false'
         run: |
-          cd "$PROJ_DIR"
-          # Pake gradle bawaan GitHub, gak perlu file gradlew
+          cd "${{ steps.find_proj.outputs.proj_dir }}"
           gradle assembleRelease --no-daemon
 
-      - name: Sign APK
-        if: steps.extract.outputs.pushed != 'true'
+      - name: Find Built APK
+        if: steps.check_zip.outputs.has_zip == 'false'
+        id: find_apk
         run: |
-          APK_PATH=$(find . \( -name "app-release-unsigned.apk" -o -name "app-release.apk" \) | head -n 1)
-          if [ -z "$APK_PATH" ]; then
-            echo "ERROR: APK tidak ditemukan, pastikan build sukses."
+          APK=$(find . \( -name "app-release-unsigned.apk" -o -name "app-release.apk" \) \
+            -not -path './.git/*' | head -1)
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK tidak ditemukan setelah build."
             exit 1
           fi
+          echo "apk_path=$APK" >> $GITHUB_OUTPUT
+          echo "APK: $APK"
 
-          BT=$(find /usr/local/lib/android/sdk/build-tools -name apksigner | sort -V | tail -1)
-          DIR=$(dirname "$BT")
+      - name: Sign APK
+        if: steps.check_zip.outputs.has_zip == 'false'
+        run: |
+          APK="${{ steps.find_apk.outputs.apk_path }}"
 
-          keytool -genkeypair -v -keystore my.keystore -alias k -keyalg RSA \
-            -keysize 2048 -validity 10000 -storepass android -keypass android \
+          APKSIGNER=$(find /usr/local/lib/android/sdk/build-tools \
+            -name apksigner | sort -V | tail -1)
+          BT_DIR=$(dirname "$APKSIGNER")
+
+          keytool -genkeypair -v \
+            -keystore my.keystore \
+            -alias k \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -storepass android \
+            -keypass android \
             -dname "CN=Fr3v,O=Store,C=ID"
 
-          "$DIR/zipalign" -v 4 "$APK_PATH" aligned.apk
-          "$DIR/apksigner" sign --ks my.keystore --ks-pass pass:android \
-            --key-pass pass:android --out fr3velora.apk aligned.apk
+          "$BT_DIR/zipalign" -v 4 "$APK" aligned.apk
+
+          "$BT_DIR/apksigner" sign \
+            --ks my.keystore \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out fr3velora.apk \
+            aligned.apk
 
       - name: Upload APK
-        if: steps.extract.outputs.pushed != 'true'
+        if: steps.check_zip.outputs.has_zip == 'false'
         uses: actions/upload-artifact@v4
         with:
           name: fr3velora-apk
