@@ -12,6 +12,8 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+        with:
+          lfs: true          # penting kalau ZIP disimpan via Git LFS
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -24,50 +26,49 @@ jobs:
         with:
           gradle-version: '8.3'
 
-      - name: Extract ZIP and prepare project
+      - name: Find and Extract ZIP
         run: |
+          echo "=== Semua file di workspace ==="
+          find . -not -path './.git/*' | sort
+
           ZIP_FILE=$(find . -name "*.zip" -not -path './.git/*' | head -1)
+
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: Tidak ada file ZIP ditemukan!"
+            echo "ERROR: Tidak ada file ZIP!"
             exit 1
           fi
+
           echo "ZIP ditemukan: $ZIP_FILE"
+          echo "Ukuran ZIP: $(du -sh "$ZIP_FILE")"
 
-          mkdir -p project
-          unzip -q "$ZIP_FILE" -d project
-
-          echo "=== Isi lengkap project ==="
-          find project -not -path '*/\.git/*' | sort
-
-          # Cari AndroidManifest.xml dulu — ini yang paling penting
-          MANIFEST=$(find project -name "AndroidManifest.xml" | head -1)
-          echo "Manifest ditemukan: $MANIFEST"
-
-          if [ -z "$MANIFEST" ]; then
-            echo "ERROR: AndroidManifest.xml tidak ada di dalam ZIP!"
+          # Test dulu apakah ZIP valid
+          unzip -t "$ZIP_FILE"
+          if [ $? -ne 0 ]; then
+            echo "ERROR: ZIP corrupt atau tidak valid"
             exit 1
           fi
 
-          # Derive PROJ_DIR dari lokasi settings.gradle / build.gradle root
-          # Bukan dari gradlew — gradlew bisa hilang atau di subfolder aneh
-          SETTINGS=$(find project -name "settings.gradle" -o -name "settings.gradle.kts" | head -1)
+          echo "=== List isi ZIP ==="
+          unzip -l "$ZIP_FILE"
+
+          # Extract
+          mkdir -p project
+          unzip -o "$ZIP_FILE" -d project
+          echo "=== Hasil extract ==="
+          find project | sort
+
+          # Derive PROJ_DIR
+          SETTINGS=$(find project -name "settings.gradle" -o -name "settings.gradle.kts" 2>/dev/null | head -1)
           if [ -n "$SETTINGS" ]; then
             PROJ_DIR=$(dirname "$SETTINGS")
           else
-            ROOT_GRADLE=$(find project -name "build.gradle" -o -name "build.gradle.kts" | \
-              grep -v "/app/" | grep -v "/buildSrc/" | head -1)
+            ROOT_GRADLE=$(find project \( -name "build.gradle" -o -name "build.gradle.kts" \) \
+              | grep -v "/app/" | head -1)
             PROJ_DIR=$(dirname "$ROOT_GRADLE")
           fi
 
           echo "PROJ_DIR=$PROJ_DIR" >> $GITHUB_ENV
           echo "Project dir: $PROJ_DIR"
-
-          # Pastikan ada app/src/main/AndroidManifest.xml relatif ke PROJ_DIR
-          if [ ! -f "$PROJ_DIR/app/src/main/AndroidManifest.xml" ]; then
-            echo "WARNING: Manifest tidak ada di $PROJ_DIR/app/src/main/"
-            echo "Lokasi manifest yang ditemukan:"
-            find project -name "AndroidManifest.xml"
-          fi
 
       - name: Cache Gradle
         uses: actions/cache@v4
@@ -84,15 +85,13 @@ jobs:
           ANDROID_HOME: /usr/local/lib/android/sdk
         run: |
           cd "$PROJ_DIR"
-          echo "=== Struktur di PROJ_DIR ==="
-          ls -la
-          gradle assembleRelease --no-daemon --stacktrace
+          gradle assembleRelease --no-daemon
 
       - name: Sign APK
         run: |
           APK_PATH=$(find . \( -name "app-release-unsigned.apk" -o -name "app-release.apk" \) | head -n 1)
           if [ -z "$APK_PATH" ]; then
-            echo "ERROR: APK tidak ditemukan setelah build!"
+            echo "ERROR: APK tidak ditemukan!"
             exit 1
           fi
           echo "APK: $APK_PATH"
