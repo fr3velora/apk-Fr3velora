@@ -19,9 +19,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
@@ -36,17 +33,16 @@ jobs:
             ${{ runner.os }}-gradle-
 
       - name: Build Release APK
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
         run: ./gradlew assembleRelease --no-daemon
 
       - name: Sign APK
         run: |
-          APK_PATH=$(find . -name "app-release-unsigned.apk" | head -n 1)
-          if [ -z "$APK_PATH" ]; then
-            APK_PATH=$(find . -name "app-release.apk" | head -n 1)
-          fi
-          echo "APK ditemukan: $APK_PATH"
+          APK_PATH=$(find . -name "app-release-unsigned.apk" -o -name "app-release.apk" | grep -v "^Binary" | head -n 1)
+          echo "APK: $APK_PATH"
 
-          BT=$(find $ANDROID_HOME/build-tools -name apksigner | sort -V | tail -1)
+          BT=$(find /usr/local/lib/android/sdk/build-tools -name apksigner | sort -V | tail -1)
           DIR=$(dirname $BT)
 
           keytool -genkeypair -v -keystore my.keystore -alias k -keyalg RSA \
@@ -56,8 +52,6 @@ jobs:
           $DIR/zipalign -v 4 "$APK_PATH" aligned.apk
           $DIR/apksigner sign --ks my.keystore --ks-pass pass:android \
             --key-pass pass:android --out fr3velora.apk aligned.apk
-
-          echo "✅ APK signed: fr3velora.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
