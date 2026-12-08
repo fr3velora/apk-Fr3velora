@@ -25,12 +25,13 @@ jobs:
             echo "pushed=false" >> $GITHUB_OUTPUT
           else
             echo "ZIP ditemukan: $ZIP"
+            ZIP_ABS=$(realpath "$ZIP")
 
-            # Hapus semua file lama kecuali .git dan ZIP itu sendiri
-            find . -not -path './.git/*' -not -name "$(basename $ZIP)" -not -name '.' | sort -r | xargs rm -rf 2>/dev/null || true
+            # Hapus semua file lama kecuali .git
+            find . -mindepth 1 -maxdepth 1 -not -name '.git' | xargs rm -rf
 
-            unzip -o "$ZIP" -d .
-            rm "$ZIP"
+            # Extract ZIP
+            unzip -o "$ZIP_ABS" -d .
 
             echo "=== Hasil extract ==="
             find . -not -path './.git/*' | sort
