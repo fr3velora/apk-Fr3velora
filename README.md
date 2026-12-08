@@ -1,2 +1,1 @@
-# apk-Fr3velora
-APK malware
+apk fr3velora
