@@ -1,9 +1,10 @@
 name: Extract and Build APK
+
 on: 
   push:
     paths:
-      - '*.zip' # Hanya jalan kalau lu upload file .zip
-  workflow_dispatch: # Biar bisa dijalanin manual
+      - '*.zip'
+  workflow_dispatch:
 
 jobs:
   build:
@@ -20,21 +21,24 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 11076708
 
       - name: Ekstrak ZIP Project
         run: |
           mkdir -p build_dir
-          # Cari file .zip pertama di root repo
           ZIP_FILE=$(ls *.zip | head -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "Error: Tidak ada file .zip di root folder!"
+            exit 1
+          fi
           echo "Mengekstrak: $ZIP_FILE"
           unzip -q "$ZIP_FILE" -d build_dir
           
       - name: Build APK
         run: |
           cd build_dir
-          # Cek kalau di dalem zip ada folder lagi (misal project.zip isinya folder 'myapp/')
           if [ ! -f "gradlew" ]; then
-            # Kalau gak ada gradlew di root, masuk ke folder pertama
             cd */
           fi
           chmod +x gradlew
@@ -47,10 +51,9 @@ jobs:
             cd */
           fi
           
-          # Cari file APK unsigned
           APK_PATH=$(find . -name "app-release-unsigned.apk" | head -n 1)
           if [ -z "$APK_PATH" ]; then
-            echo "APK Release gak ketemu!"
+            echo "APK Release tidak ditemukan, cek log build di atas."
             exit 1
           fi
           
@@ -69,4 +72,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: fr3velora-apk
-          path: fr3velora.apk
+          path: build_dir/fr3velora.apk
+          retention-days: 7
