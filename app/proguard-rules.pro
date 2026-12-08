@@ -1,3 +1,0 @@
--keep class xyz.fr3velora.** { *; }
--dontwarn okhttp3.**
--dontwarn okio.**
