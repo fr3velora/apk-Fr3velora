@@ -19,20 +19,18 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Find and prepare gradlew
+      - name: Extract ZIP and prepare project
         run: |
-          echo "=== Struktur repo ==="
-          find . -not -path './.git/*' | sort
-          echo ""
-          echo "=== Cari gradlew ==="
-          GRADLEW=$(find . -name "gradlew" -not -path './.git/*' | head -1)
-          if [ -z "$GRADLEW" ]; then
-            echo "ERROR: gradlew tidak ditemukan di repo!"
-            exit 1
-          fi
-          echo "Ditemukan: $GRADLEW"
-          GRADLEW_DIR=$(dirname $GRADLEW)
-          echo "GRADLEW_DIR=$GRADLEW_DIR" >> $GITHUB_ENV
+          ZIP_FILE=$(find . -name "*.zip" -not -path './.git/*' | head -1)
+          echo "ZIP ditemukan: $ZIP_FILE"
+          mkdir -p project
+          unzip -q "$ZIP_FILE" -d project
+          echo "=== Isi project ==="
+          find project -not -path '*/\.git/*' | sort
+          GRADLEW=$(find project -name "gradlew" | head -1)
+          echo "gradlew: $GRADLEW"
+          PROJ_DIR=$(dirname $GRADLEW)
+          echo "PROJ_DIR=$PROJ_DIR" >> $GITHUB_ENV
           chmod +x $GRADLEW
 
       - name: Cache Gradle
@@ -49,7 +47,7 @@ jobs:
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
         run: |
-          cd $GRADLEW_DIR
+          cd $PROJ_DIR
           ./gradlew assembleRelease --no-daemon
 
       - name: Sign APK
