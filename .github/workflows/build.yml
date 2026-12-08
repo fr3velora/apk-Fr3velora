@@ -17,28 +17,20 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract ZIP to repo and remove ZIP
+      - name: Extract ZIP
         id: extract
         run: |
           ZIP=$(find . -name "*.zip" -not -path './.git/*' | head -1)
           if [ -z "$ZIP" ]; then
-            echo "no_zip=true" >> $GITHUB_OUTPUT
-            echo "Tidak ada ZIP, lanjut build langsung"
+            echo "pushed=false" >> $GITHUB_OUTPUT
           else
-            echo "ZIP: $ZIP"
+            echo "ZIP ditemukan: $ZIP"
+
+            # Hapus semua file lama kecuali .git dan ZIP itu sendiri
+            find . -not -path './.git/*' -not -name "$(basename $ZIP)" -not -name '.' | sort -r | xargs rm -rf 2>/dev/null || true
+
             unzip -o "$ZIP" -d .
             rm "$ZIP"
-
-            # Fix struktur: pindah app/main/ ke app/src/main/ jika src belum ada
-            if find . -path '*/app/main' -not -path '*/app/src/main' | grep -q .; then
-              echo "=== Fixing app/main -> app/src/main ==="
-              find . -path '*/app/main' -not -path './.git/*' -not -path '*/app/src/main' | while read d; do
-                APP_DIR=$(dirname "$d")
-                mkdir -p "$APP_DIR/src"
-                mv "$d" "$APP_DIR/src/main"
-                echo "Moved: $d -> $APP_DIR/src/main"
-              done
-            fi
 
             echo "=== Hasil extract ==="
             find . -not -path './.git/*' | sort
@@ -46,16 +38,14 @@ jobs:
             git config user.name "github-actions"
             git config user.email "github-actions@github.com"
             git add -A
-            git diff --staged --quiet && echo "no_zip=true" >> $GITHUB_OUTPUT || \
-              (git commit -m "Extract project from ZIP" && git push && echo "pushed=true" >> $GITHUB_OUTPUT)
+            git diff --staged --quiet \
+              && echo "pushed=false" >> $GITHUB_OUTPUT \
+              || (git commit -m "Extract project from ZIP" && git push && echo "pushed=true" >> $GITHUB_OUTPUT)
           fi
 
       - name: Stop if just extracted
         if: steps.extract.outputs.pushed == 'true'
-        run: |
-          echo "ZIP diekstrak dan di-push ke repo."
-          echo "Run baru akan otomatis trigger dan build dari file yang sudah ter-extract."
-          exit 0
+        run: echo "ZIP diekstrak, run baru otomatis trigger." && exit 0
 
       - name: Setup Java
         if: steps.extract.outputs.pushed != 'true'
@@ -83,7 +73,6 @@ jobs:
             PROJ_DIR=$(dirname "$ROOT_GRADLE")
           fi
           echo "PROJ_DIR=$PROJ_DIR" >> $GITHUB_ENV
-          echo "Project dir: $PROJ_DIR"
 
       - name: Cache Gradle
         if: steps.extract.outputs.pushed != 'true'
@@ -93,8 +82,7 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-
+          restore-keys: ${{ runner.os }}-gradle-
 
       - name: Build Release APK
         if: steps.extract.outputs.pushed != 'true'
