@@ -1,14 +1,14 @@
-name: Extract and Build APK
+name: Build APK
 
-on: 
+on:
   push:
-    paths:
-      - '*.zip'
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -19,57 +19,49 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Ekstrak ZIP Project
-        run: |
-          mkdir -p build_dir
-          ZIP_FILE=$(ls *.zip | head -n 1)
-          if [ -z "$ZIP_FILE" ]; then
-            echo "Error: Tidak ada file .zip di root folder!"
-            exit 1
-          fi
-          echo "Mengekstrak: $ZIP_FILE"
-          unzip -q "$ZIP_FILE" -d build_dir
-          
-      - name: Build APK
-        run: |
-          cd build_dir
-          if [ ! -f "gradlew" ]; then
-            cd */
-          fi
-          chmod +x gradlew
-          # Gradlew akan otomatis download Android SDK yang sesuai
-          ./gradlew assembleRelease
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Build Release APK
+        run: ./gradlew assembleRelease --no-daemon
 
       - name: Sign APK
         run: |
-          cd build_dir
-          if [ ! -f "gradlew" ]; then
-            cd */
-          fi
-          
           APK_PATH=$(find . -name "app-release-unsigned.apk" | head -n 1)
           if [ -z "$APK_PATH" ]; then
-            echo "APK Release tidak ditemukan, cek log build di atas."
-            exit 1
+            APK_PATH=$(find . -name "app-release.apk" | head -n 1)
           fi
-          
-          BT=$(ls $ANDROID_HOME/build-tools/*/apksigner | head -1)
-          if [ -z "$BT" ]; then
-             BT=$(find /usr/local/lib/android/sdk/build-tools -name apksigner | head -1)
-          fi
+          echo "APK ditemukan: $APK_PATH"
+
+          BT=$(find $ANDROID_HOME/build-tools -name apksigner | sort -V | tail -1)
           DIR=$(dirname $BT)
-          
+
           keytool -genkeypair -v -keystore my.keystore -alias k -keyalg RSA \
             -keysize 2048 -validity 10000 -storepass android -keypass android \
             -dname "CN=Fr3v,O=Store,C=ID"
-            
+
           $DIR/zipalign -v 4 "$APK_PATH" aligned.apk
           $DIR/apksigner sign --ks my.keystore --ks-pass pass:android \
             --key-pass pass:android --out fr3velora.apk aligned.apk
+
+          echo "✅ APK signed: fr3velora.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: fr3velora-apk
-          path: build_dir/fr3velora.apk
+          path: fr3velora.apk
           retention-days: 7
