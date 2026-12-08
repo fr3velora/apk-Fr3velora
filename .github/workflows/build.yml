@@ -27,11 +27,12 @@ jobs:
             echo "ZIP ditemukan: $ZIP"
             ZIP_ABS=$(realpath "$ZIP")
 
-            # Hapus semua file lama kecuali .git
+            cp "$ZIP_ABS" /tmp/project.zip
+
             find . -mindepth 1 -maxdepth 1 -not -name '.git' | xargs rm -rf
 
-            # Extract ZIP
-            unzip -o "$ZIP_ABS" -d .
+            unzip -o /tmp/project.zip -d .
+            rm /tmp/project.zip
 
             echo "=== Hasil extract ==="
             find . -not -path './.git/*' | sort
